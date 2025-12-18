@@ -1,6 +1,6 @@
 # Bankruptcy & Financial Distress Prediction with Temporal Validation
 
-A complete machine learning project for predicting financial distress and bankruptcy of American public companies using temporal validation. This project implements four different models (Logistic Regression, Random Forest, XGBoost, and SVM) and provides comprehensive evaluation metrics and interpretability analysis.
+A complete machine learning project for predicting financial distress and bankruptcy of American public companies using temporal validation. This project implements a minimal baseline model and four different ML models (Logistic Regression, Random Forest, XGBoost, and SVM) and provides comprehensive evaluation metrics and interpretability analysis. **Success is defined as: models beat the baseline on the temporal test set.**
 
 ## Project Overview
 
@@ -9,8 +9,11 @@ This project predicts bankruptcy of firms using machine learning with **strictly
 ### Key Features
 
 - **Temporal Validation**: Strict time-based train/test split (train: 1999-2011, test: 2015-2018)
+- **Baseline Model**: Minimal reference (DummyClassifier - always predicts majority class)
 - **Four ML Models**: Logistic Regression, Random Forest, XGBoost, and SVM (RBF kernel)
+- **Success Criteria**: Models must beat baseline on temporal test set
 - **Comprehensive Evaluation**: Accuracy, Precision, Recall, F1-Score, ROC-AUC, PR-AUC
+- **Baseline Comparison**: Automatic comparison showing which models beat baseline
 - **Model Interpretability**: SHAP values and feature importance analysis
 - **Reproducibility**: Fixed random seeds (`random_state=42`) throughout
 
@@ -38,12 +41,14 @@ In this dataset, the fiscal year prior to the filing of bankruptcy under either 
 The dataset is divided into three subsets based on time periods:
 
 - **Training set**: 1999-2011
-- **Validation set**: 2012-2014 (available but not used in main pipeline)
+- **Validation set**: 2012-2014
 - **Test set**: 2015-2018
 
 The test set serves as a means to assess the predictive capability of models in real-world scenarios involving unseen cases.
 
 ## Installation
+
+**Important**: This project requires Python 3.9. The package versions have been carefully selected for compatibility with Python 3.9.6.
 
 ### Option 1: Using Conda (Recommended)
 
@@ -53,6 +58,16 @@ conda env create -f environment.yml
 
 # Activate environment
 conda activate bankruptcy-prediction
+```
+
+If you already have an environment with this name:
+```bash
+# Remove old environment and recreate
+conda env remove -n bankruptcy-prediction
+conda env create -f environment.yml
+
+# Or update existing environment
+conda env update -n bankruptcy-prediction -f environment.yml --prune
 ```
 
 ### Option 2: Using pip
@@ -82,24 +97,24 @@ You can customize the pipeline by editing the configuration at the bottom of `ma
 
 ```python
 USE_SMOTE = True  # Set to True to use SMOTE for class balancing (default: True)
-INCLUDE_SVM = True  # Set to True to include SVM (default: True, note: SVM is slow)
 OPTIMIZE_THRESHOLDS = True  # Set to True to find optimal thresholds (default: True)
 ```
 
 **New Features:**
 - **Threshold Optimization**: Automatically finds optimal decision thresholds for better precision/recall balance (enabled by default)
 - **SMOTE Resampling**: Class balancing using SMOTE (Synthetic Minority Over-sampling) (enabled by default)
-- **SVM**: SVM is enabled by default (can be disabled by setting INCLUDE_SVM=False if needed for faster runs)
+- **SVM**: SVM is always included in the model training pipeline
 - **Improved Metrics**: Reports both default (0.5) and optimized threshold metrics
 
 This will:
 
 1. Load and preprocess the dataset from `data/raw/american_bankruptcy.csv`
 2. Perform temporal train/test split (train: 1999-2011, test: 2015-2018)
-3. Train four models (Logistic Regression, Random Forest, XGBoost, SVM)
+3. Train baseline model (DummyClassifier - majority class) and four ML models (Logistic Regression, Random Forest, XGBoost, SVM)
 4. Evaluate all models with comprehensive metrics
-5. Generate visualizations (ROC curves, PR curves, confusion matrices, SHAP plots, feature importance)
-6. Save all results to `results/` directory
+5. Compare all models against baseline and report which models beat it (SUCCESS)
+6. Generate visualizations (ROC curves, PR curves, confusion matrices, SHAP plots, feature importance)
+7. Save all results to `results/` directory
 
 ### Output Structure
 
@@ -143,12 +158,28 @@ selim-bankruptcy-prediction/
 
 ## Models Implemented
 
-1. **Logistic Regression**: Linear baseline model with class balancing
-2. **Random Forest**: Ensemble of 100 decision trees with class balancing
-3. **XGBoost**: Gradient boosting framework with class imbalance handling
-4. **SVM (RBF)**: Support Vector Machine with RBF kernel and class balancing
+1. **Baseline (DummyClassifier)**: Minimal reference model that always predicts the majority class (most_frequent strategy). This serves as a minimal baseline - any meaningful ML model should outperform this on the temporal test set.
+
+2. **Logistic Regression**: Linear model with class balancing. Previously used as a baseline, now compared against the minimal baseline.
+
+3. **Random Forest**: Ensemble of 100 decision trees with class balancing
+
+4. **XGBoost**: Gradient boosting framework with class imbalance handling
+
+5. **SVM (RBF)**: Support Vector Machine with RBF kernel and class balancing
 
 All models use `random_state=42` for reproducibility and include class balancing to handle the imbalanced dataset (73,462 alive vs 5,220 failed).
+
+### Success Criteria
+
+**Success = Models beat baseline on temporal test set.**
+
+The pipeline automatically compares all models against the baseline and reports:
+- Which models beat the baseline (✓ SUCCESS)
+- Which models are below the baseline (✗ Below baseline)
+- Improvement metrics (absolute and percentage)
+
+The comparison focuses on F1-score with optimized thresholds, but other metrics (accuracy, precision, recall, ROC-AUC, PR-AUC) are also available for comparison.
 
 ## Evaluation Metrics
 
@@ -185,19 +216,54 @@ Running `python main.py` multiple times will produce identical results.
 
 ## Dependencies
 
-Key dependencies:
+Key dependencies (tested with Python 3.9.6):
 
-- Python 3.9+
-- scikit-learn: Machine learning models and metrics
-- xgboost: Gradient boosting framework
-- pandas: Data manipulation
-- numpy: Numerical computations
-- matplotlib: Plotting
-- seaborn: Statistical visualizations
-- shap: Model interpretability
-- tabulate: Table formatting
+- **Python**: 3.9 (tested with 3.9.6)
+- **pandas**: 2.0.3
+- **numpy**: 1.26.4
+- **scikit-learn**: 1.4.2
+- **xgboost**: 2.0.3
+- **matplotlib**: 3.8.4
+- **seaborn**: 0.13.2
+- **shap**: 0.45.1
+- **imbalanced-learn**: 0.11.0
+- **tabulate**: 0.9.0
 
-See `requirements.txt` or `environment.yml` for complete list.
+**Version Compatibility Notes**:
+- These versions are specifically chosen for compatibility with Python 3.9
+- pandas 2.0.3 requires numpy < 2.0 (hence numpy 1.26.4)
+- imbalanced-learn 0.11.0 requires scikit-learn 1.4.2 (not 1.5+)
+- Using newer versions may cause binary incompatibility errors
+
+See `requirements.txt` or `environment.yml` for the complete list with exact versions.
+
+## Troubleshooting
+
+### Binary Incompatibility Errors
+
+If you encounter errors like `ValueError: numpy.dtype size changed`, this indicates a version mismatch. Solutions:
+
+1. **For pip**: Uninstall and reinstall in the correct order:
+   ```bash
+   pip uninstall -y pandas numpy scikit-learn imbalanced-learn
+   pip install numpy==1.26.4
+   pip install pandas==2.0.3
+   pip install scikit-learn==1.4.2
+   pip install imbalanced-learn==0.11.0
+   ```
+
+2. **For conda**: Recreate the environment:
+   ```bash
+   conda env remove -n bankruptcy-prediction
+   conda env create -f environment.yml
+   ```
+
+### SMOTE Import Warning
+
+If you see "Warning: imbalanced-learn not installed", check that:
+- `imbalanced-learn==0.11.0` is installed
+- `scikit-learn==1.4.2` is installed (not 1.5+)
+- Both packages are compatible with Python 3.9
 
 ## Notes
 
@@ -208,9 +274,12 @@ See `requirements.txt` or `environment.yml` for complete list.
   - Stratified sampling maintains class balance for better performance
   - **Note**: SVM may have lower performance than tree-based models on this dataset due to the large size and class imbalance
 - **SHAP Analysis**: 
-  - SHAP computation is skipped for SVM (KernelExplainer is extremely slow)
-  - SHAP values are computed for Logistic Regression, Random Forest, and XGBoost
-  - For efficiency, SHAP values are computed on a sample of 100 test instances
+  - SHAP values are computed for all models using optimized explainers:
+    - **TreeExplainer** for Random Forest and XGBoost (fast and exact)
+    - **LinearExplainer** for Logistic Regression (fast and exact)
+    - **PermutationExplainer** for SVM (faster than KernelExplainer)
+  - For efficiency, SHAP values are computed on a sample of 50 test instances
+  - SVM uses a smaller sample (20 instances) due to computational complexity
 
 ## License
 

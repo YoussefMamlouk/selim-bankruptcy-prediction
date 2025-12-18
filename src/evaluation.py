@@ -87,7 +87,7 @@ def find_optimal_threshold(y_true, y_pred_proba, metric='f1'):
     if y_pred_proba is None:
         return 0.5, {}
     
-    thresholds = np.linspace(0.1, 0.9, 81)  # Test thresholds from 0.1 to 0.9
+    thresholds = np.linspace(0.1, 0.9, 41)  # Test thresholds from 0.1 to 0.9 (reduced from 81 to 41 for speed)
     best_threshold = 0.5
     best_score = 0
     best_metrics = {}
@@ -117,7 +117,8 @@ def find_optimal_threshold(y_true, y_pred_proba, metric='f1'):
     return best_threshold, best_metrics
 
 
-def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold=False):
+def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold=False, 
+                   X_val=None, y_val=None):
     """
     Evaluate a trained model on test data.
     
@@ -127,6 +128,8 @@ def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold
         y_test (np.array): Test labels
         model_name (str): Name of the model for display
         optimize_threshold (bool): Whether to find optimal threshold (default: False)
+        X_val (np.array, optional): Validation features for threshold optimization
+        y_val (np.array, optional): Validation labels for threshold optimization
         
     Returns:
         dict: Dictionary containing:
@@ -161,16 +164,40 @@ def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold
     
     # Find optimal threshold if requested
     if optimize_threshold and y_pred_proba is not None:
-        optimal_threshold, metrics_optimal = find_optimal_threshold(
-            y_test, y_pred_proba, metric='f1_precision_recall_balance'
-        )
-        y_pred_optimal = (y_pred_proba >= optimal_threshold).astype(int)
-        cm_optimal = compute_confusion_matrix(y_test, y_pred_optimal)
-        
-        result['optimal_threshold'] = optimal_threshold
-        result['metrics_at_optimal'] = metrics_optimal
-        result['y_pred_optimal'] = y_pred_optimal
-        result['confusion_matrix_optimal'] = cm_optimal
+        # Use validation set for threshold optimization if provided, otherwise use test set
+        if X_val is not None and y_val is not None:
+            # Get predictions on validation set
+            if hasattr(model, 'predict_proba'):
+                y_val_proba = model.predict_proba(X_val)[:, 1]
+            else:
+                y_val_proba = None
+            
+            if y_val_proba is not None:
+                optimal_threshold, _ = find_optimal_threshold(
+                    y_val, y_val_proba, metric='f1_precision_recall_balance'
+                )
+                # Apply optimal threshold to test set predictions
+                y_pred_optimal = (y_pred_proba >= optimal_threshold).astype(int)
+                metrics_optimal = compute_metrics(y_test, y_pred_optimal, y_pred_proba)
+                metrics_optimal['threshold'] = optimal_threshold
+                cm_optimal = compute_confusion_matrix(y_test, y_pred_optimal)
+                
+                result['optimal_threshold'] = optimal_threshold
+                result['metrics_at_optimal'] = metrics_optimal
+                result['y_pred_optimal'] = y_pred_optimal
+                result['confusion_matrix_optimal'] = cm_optimal
+        else:
+            # Fallback to test set (not recommended, but maintains backward compatibility)
+            optimal_threshold, metrics_optimal = find_optimal_threshold(
+                y_test, y_pred_proba, metric='f1_precision_recall_balance'
+            )
+            y_pred_optimal = (y_pred_proba >= optimal_threshold).astype(int)
+            cm_optimal = compute_confusion_matrix(y_test, y_pred_optimal)
+            
+            result['optimal_threshold'] = optimal_threshold
+            result['metrics_at_optimal'] = metrics_optimal
+            result['y_pred_optimal'] = y_pred_optimal
+            result['confusion_matrix_optimal'] = cm_optimal
     
     return result
 
@@ -181,7 +208,9 @@ def compute_shap_values(model, X_sample, model_name='Model', feature_names=None)
     
     Uses appropriate SHAP explainer based on model type:
     - TreeExplainer for tree-based models (Random Forest, XGBoost)
-    - KernelExplainer for other models (SVM, Logistic Regression)
+    - LinearExplainer for Logistic Regression (fast and exact)
+    - PermutationExplainer for SVM (faster than KernelExplainer)
+    - KernelExplainer for other models (slower but more general)
     
     Args:
         model: Trained model
@@ -190,41 +219,97 @@ def compute_shap_values(model, X_sample, model_name='Model', feature_names=None)
         feature_names (list, optional): Names of features
         
     Returns:
-        tuple: (shap_values, explainer) or (None, None) if SHAP computation fails
+        tuple: (shap_values, explainer, X_sample_used) or (None, None, None) if SHAP computation fails
+            X_sample_used is the actual sample used for explanation (may be smaller than input)
     """
     try:
         model_type = type(model).__name__
+        X_sample_used = X_sample.copy()  # Track the sample actually used
         
         # Use TreeExplainer for tree-based models
         if 'RandomForest' in model_type or 'XGB' in model_type:
             explainer = shap.TreeExplainer(model)
-            shap_values = explainer.shap_values(X_sample)
+            shap_values = explainer.shap_values(X_sample_used)
             
-            # TreeExplainer for binary classification returns list with one element
+            # TreeExplainer for binary classification returns list with two elements [negative_class, positive_class]
             if isinstance(shap_values, list):
-                shap_values = shap_values[1]  # Use positive class SHAP values
+                if len(shap_values) == 2:
+                    shap_values = shap_values[1]  # Use positive class SHAP values
+                elif len(shap_values) == 1:
+                    shap_values = shap_values[0]  # Single class case
+            
+            # Ensure it's a numpy array
+            shap_values = np.array(shap_values)
+        
+        # Use LinearExplainer for Logistic Regression (much faster than KernelExplainer)
+        elif model_name == 'Logistic Regression':
+            explainer = shap.LinearExplainer(model, X_sample_used)
+            shap_values = explainer.shap_values(X_sample_used)
+            
+            # LinearExplainer returns list [negative_class, positive_class] for binary classification
+            if isinstance(shap_values, list):
+                if len(shap_values) == 2:
+                    shap_values = shap_values[1]  # Use positive class SHAP values
+                elif len(shap_values) == 1:
+                    shap_values = shap_values[0]  # Single class case
+            
+            # Ensure it's a numpy array
+            shap_values = np.array(shap_values)
+        
+        # Use PermutationExplainer for SVM (faster than KernelExplainer)
+        elif model_name == 'SVM':
+            # Use small background sample for efficiency
+            background_size = min(30, X_sample_used.shape[0])
+            np.random.seed(42)
+            bg_indices = np.random.choice(X_sample_used.shape[0], background_size, replace=False)
+            X_background = X_sample_used[bg_indices]
+            
+            explainer = shap.PermutationExplainer(model.predict_proba, X_background)
+            # Explain smaller sample for efficiency
+            explain_size = min(20, X_sample_used.shape[0])
+            X_explain = X_sample_used[:explain_size]
+            shap_values = explainer.shap_values(X_explain)
+            
+            # PermutationExplainer returns list [negative_class, positive_class]
+            if isinstance(shap_values, list):
+                if len(shap_values) == 2:
+                    shap_values = shap_values[1]  # Use positive class SHAP values
+                elif len(shap_values) == 1:
+                    shap_values = shap_values[0]  # Single class case
+            
+            # Ensure it's a numpy array
+            shap_values = np.array(shap_values)
+            
+            # Update X_sample_used to match the explained sample size
+            X_sample_used = X_explain
                 
         # Use KernelExplainer for other models (slower but more general)
         else:
             # For efficiency, use a smaller sample for KernelExplainer
-            if X_sample.shape[0] > 100:
-                sample_size = min(100, X_sample.shape[0])
+            if X_sample_used.shape[0] > 100:
+                sample_size = min(100, X_sample_used.shape[0])
                 np.random.seed(42)
-                sample_indices = np.random.choice(X_sample.shape[0], sample_size, replace=False)
-                X_sample = X_sample[sample_indices]
+                sample_indices = np.random.choice(X_sample_used.shape[0], sample_size, replace=False)
+                X_sample_used = X_sample_used[sample_indices]
             
-            explainer = shap.KernelExplainer(model.predict_proba, X_sample)
-            shap_values = explainer.shap_values(X_sample)
+            explainer = shap.KernelExplainer(model.predict_proba, X_sample_used)
+            shap_values = explainer.shap_values(X_sample_used)
             
             # KernelExplainer returns list [negative_class, positive_class]
             if isinstance(shap_values, list):
-                shap_values = shap_values[1]  # Use positive class SHAP values
+                if len(shap_values) == 2:
+                    shap_values = shap_values[1]  # Use positive class SHAP values
+                elif len(shap_values) == 1:
+                    shap_values = shap_values[0]  # Single class case
+            
+            # Ensure it's a numpy array
+            shap_values = np.array(shap_values)
         
-        return shap_values, explainer
+        return shap_values, explainer, X_sample_used
         
     except Exception as e:
         print(f"Warning: SHAP computation failed for {model_name}: {str(e)}")
-        return None, None
+        return None, None, None
 
 
 def plot_roc_curves(results_dict, save_path=None):
@@ -288,7 +373,7 @@ def plot_pr_curves(results_dict, save_path=None):
     plt.xlabel('Recall', fontsize=12)
     plt.ylabel('Precision', fontsize=12)
     plt.title('Precision-Recall Curves - Bankruptcy Prediction Models', fontsize=14, fontweight='bold')
-    plt.legend(loc="lower left", fontsize=10)
+    plt.legend(loc="upper right", fontsize=10)
     plt.grid(alpha=0.3)
     plt.tight_layout()
     
@@ -348,8 +433,79 @@ def plot_shap_summary(shap_values, X_sample, feature_names, model_name='Model', 
         return
     
     try:
+        # Ensure numpy arrays
+        shap_values = np.array(shap_values)
+        X_sample = np.array(X_sample)
+        
+        # Convert feature_names to a standard format (list of strings) for processing
+        # We'll convert to numpy array at the end for SHAP compatibility
+        if feature_names is not None:
+            # First, normalize to list of strings
+            if isinstance(feature_names, (pd.Index, pd.Series)):
+                feature_names = [str(f) for f in feature_names.tolist()]
+            elif isinstance(feature_names, np.ndarray):
+                feature_names = [str(f) for f in feature_names.tolist()]
+            elif hasattr(feature_names, '__iter__') and not isinstance(feature_names, str):
+                feature_names = [str(f) for f in feature_names]
+            else:
+                feature_names = [str(f) for f in feature_names] if feature_names else None
+        
+        # Validate and fix shapes
+        # SHAP values should be 2D (n_samples, n_features) for summary plots
+        if shap_values.ndim == 1:
+            # Reshape if needed - might be (n_samples * n_features,) or (n_features,)
+            # Check if it matches X_sample's feature dimension
+            if shap_values.shape[0] == X_sample.shape[1]:
+                # It's per-feature, need to reshape to (1, n_features)
+                shap_values = shap_values.reshape(1, -1)
+                X_sample = X_sample[:1]  # Take first sample
+            elif shap_values.shape[0] == X_sample.shape[0] * X_sample.shape[1]:
+                # Flattened (n_samples * n_features), reshape
+                shap_values = shap_values.reshape(X_sample.shape[0], X_sample.shape[1])
+            else:
+                print(f"Warning: Cannot interpret 1D SHAP values shape {shap_values.shape} for {model_name}")
+                return
+        
+        # Ensure first dimension matches (number of samples)
+        if shap_values.shape[0] != X_sample.shape[0]:
+            min_samples = min(shap_values.shape[0], X_sample.shape[0])
+            shap_values = shap_values[:min_samples]
+            X_sample = X_sample[:min_samples]
+        
+        # Ensure second dimension matches (number of features)
+        if shap_values.shape[1] != X_sample.shape[1]:
+            min_features = min(shap_values.shape[1], X_sample.shape[1])
+            shap_values = shap_values[:, :min_features]
+            X_sample = X_sample[:, :min_features]
+            if feature_names is not None:
+                # Slice feature_names to match
+                feature_names = feature_names[:min_features]
+        
+        # Final conversion: Ensure feature_names is a plain Python list
+        # SHAP 0.50.0+ may have issues with numpy array indexing, so use plain list
+        # Python lists can be indexed with numpy arrays in most cases
+        if feature_names is not None:
+            # Ensure it's a plain Python list (not numpy array)
+            if isinstance(feature_names, np.ndarray):
+                feature_names = feature_names.tolist()
+            elif not isinstance(feature_names, list):
+                feature_names = list(feature_names)
+            # Ensure all elements are strings
+            feature_names = [str(f) for f in feature_names]
+        
         plt.figure(figsize=(10, 8))
-        shap.summary_plot(shap_values, X_sample, feature_names=feature_names, show=False)
+        # Pass feature_names as a list to SHAP
+        # Note: If SHAP has issues indexing lists with numpy arrays, this is a SHAP bug
+        # but plain lists should work in most Python/NumPy versions
+        try:
+            shap.summary_plot(shap_values, X_sample, feature_names=feature_names, show=False)
+        except TypeError as e:
+            if "only integer scalar arrays" in str(e):
+                # Fallback: Try with numpy array if list doesn't work
+                feature_names_array = np.array(feature_names, dtype=object)
+                shap.summary_plot(shap_values, X_sample, feature_names=feature_names_array, show=False)
+            else:
+                raise
         plt.title(f'SHAP Summary Plot - {model_name}', fontsize=14, fontweight='bold', pad=20)
         plt.tight_layout()
         
@@ -360,6 +516,8 @@ def plot_shap_summary(shap_values, X_sample, feature_names, model_name='Model', 
         plt.close()
     except Exception as e:
         print(f"Warning: Failed to create SHAP plot for {model_name}: {str(e)}")
+        import traceback
+        traceback.print_exc()
 
 
 def plot_confusion_matrices(results_dict, save_path=None):
@@ -371,7 +529,17 @@ def plot_confusion_matrices(results_dict, save_path=None):
         save_path (str, optional): Path to save the figure
     """
     n_models = len(results_dict)
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+    
+    # Calculate grid size dynamically
+    # Use 2 columns, calculate rows needed
+    n_cols = 2
+    n_rows = (n_models + n_cols - 1) // n_cols  # Ceiling division
+    
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(12, 5 * n_rows))
+    
+    # Handle case where we have only one row
+    if n_rows == 1:
+        axes = axes.reshape(1, -1)
     axes = axes.flatten()
     
     for idx, (model_name, results) in enumerate(results_dict.items()):
@@ -383,6 +551,10 @@ def plot_confusion_matrices(results_dict, save_path=None):
         axes[idx].set_title(f'{model_name}', fontsize=12, fontweight='bold')
         axes[idx].set_ylabel('True Label', fontsize=10)
         axes[idx].set_xlabel('Predicted Label', fontsize=10)
+    
+    # Hide unused subplots
+    for idx in range(n_models, len(axes)):
+        axes[idx].axis('off')
     
     plt.suptitle('Confusion Matrices - All Models', fontsize=14, fontweight='bold', y=0.995)
     plt.tight_layout()

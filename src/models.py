@@ -1,7 +1,8 @@
 """
 Model definitions for bankruptcy prediction.
 
-This module provides builder functions for four machine learning models:
+This module provides builder functions for machine learning models:
+- Baseline: DummyClassifier (majority class)
 - Logistic Regression
 - Random Forest
 - XGBoost
@@ -11,6 +12,7 @@ All models are configured with random_state=42 for reproducibility and
 include class balancing to handle the imbalanced dataset.
 """
 
+from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
@@ -25,6 +27,29 @@ except ImportError:
     SMOTE_AVAILABLE = False
     print("Warning: imbalanced-learn not installed. SMOTE resampling will not be available.")
     print("Install with: pip install imbalanced-learn")
+
+
+def build_baseline(random_state=42, strategy='most_frequent'):
+    """
+    Build a minimal baseline model using DummyClassifier.
+    
+    This baseline always predicts the majority class (most_frequent strategy).
+    It serves as a minimal reference point - any meaningful ML model should
+    outperform this baseline on the temporal test set.
+    
+    Args:
+        random_state (int): Random seed for reproducibility (default: 42)
+        strategy (str): Strategy for DummyClassifier (default: 'most_frequent')
+            Options: 'most_frequent', 'stratified', 'uniform', 'constant'
+            
+    Returns:
+        sklearn.dummy.DummyClassifier: Configured baseline model
+    """
+    model = DummyClassifier(
+        strategy=strategy,
+        random_state=random_state
+    )
+    return model
 
 
 def build_logistic_regression(random_state=42, class_weight='balanced', **kwargs):
@@ -155,9 +180,9 @@ def build_svm(random_state=42, kernel='rbf', class_weight='balanced', probabilit
     return model
 
 
-def get_all_models(random_state=42, xgb_scale_pos_weight=None):
+def get_all_models(random_state=42, xgb_scale_pos_weight=None, include_baseline=True):
     """
-    Get all four models configured and ready for training.
+    Get all models configured and ready for training.
     
     This is a convenience function that returns all models in a dictionary.
     Useful for iterating over models in the main pipeline.
@@ -166,16 +191,24 @@ def get_all_models(random_state=42, xgb_scale_pos_weight=None):
         random_state (int): Random seed for all models (default: 42)
         xgb_scale_pos_weight (float, optional): Scale pos weight for XGBoost.
             If None, will be calculated from training data class distribution.
+        include_baseline (bool): Whether to include baseline model (default: True)
             
     Returns:
         dict: Dictionary mapping model names to model instances
     """
-    models = {
+    models = {}
+    
+    # Add baseline first if requested
+    if include_baseline:
+        models['Baseline'] = build_baseline(random_state=random_state)
+    
+    # Add ML models
+    models.update({
         'Logistic Regression': build_logistic_regression(random_state=random_state),
         'Random Forest': build_random_forest(random_state=random_state),
         'XGBoost': build_xgboost(random_state=random_state),
         'SVM': build_svm(random_state=random_state)
-    }
+    })
     
     # Set scale_pos_weight for XGBoost if provided
     if xgb_scale_pos_weight is not None:

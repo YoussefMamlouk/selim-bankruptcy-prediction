@@ -129,7 +129,7 @@ def train_test_by_year(years, train_end_year=2011, test_start_year=2015, test_en
     return train_indices, test_indices, val_indices
 
 
-def scale_features(X_train, X_test, scaler=None):
+def scale_features(X_train, X_test, X_val=None, scaler=None):
     """
     Scale features using StandardScaler.
     
@@ -140,11 +140,13 @@ def scale_features(X_train, X_test, scaler=None):
     Args:
         X_train (np.array): Training features
         X_test (np.array): Test features
+        X_val (np.array, optional): Validation features
         scaler (sklearn.preprocessing.StandardScaler, optional): Pre-fitted scaler.
             If None, fits a new scaler on X_train.
             
     Returns:
-        tuple: (X_train_scaled, X_test_scaled, scaler)
+        tuple: (X_train_scaled, X_test_scaled, X_val_scaled, scaler) or 
+               (X_train_scaled, X_test_scaled, scaler) if X_val is None
     """
     if scaler is None:
         scaler = StandardScaler()
@@ -154,7 +156,11 @@ def scale_features(X_train, X_test, scaler=None):
     
     X_test_scaled = scaler.transform(X_test)
     
-    return X_train_scaled, X_test_scaled, scaler
+    if X_val is not None:
+        X_val_scaled = scaler.transform(X_val)
+        return X_train_scaled, X_test_scaled, X_val_scaled, scaler
+    else:
+        return X_train_scaled, X_test_scaled, scaler
 
 
 def load_and_split_data(data_path=None, train_end_year=2011, test_start_year=2015, 
@@ -174,9 +180,9 @@ def load_and_split_data(data_path=None, train_end_year=2011, test_start_year=201
         
     Returns:
         dict: Dictionary containing:
-            - 'X_train', 'X_test': Feature arrays
-            - 'y_train', 'y_test': Target arrays
-            - 'years_train', 'years_test': Year arrays
+            - 'X_train', 'X_test', 'X_val': Feature arrays
+            - 'y_train', 'y_test', 'y_val': Target arrays
+            - 'years_train', 'years_test', 'years_val': Year arrays
             - 'feature_names': List of feature column names
             - 'scaler': Fitted scaler (if scale=True) or None
     """
@@ -194,23 +200,32 @@ def load_and_split_data(data_path=None, train_end_year=2011, test_start_year=201
     # Split data
     X_train = X[train_idx]
     X_test = X[test_idx]
+    X_val = X[val_idx]
     y_train = y[train_idx]
     y_test = y[test_idx]
+    y_val = y[val_idx]
     years_train = years[train_idx]
     years_test = years[test_idx]
+    years_val = years[val_idx]
     
     # Optional scaling
     scaler = None
     if scale:
-        X_train, X_test, scaler = scale_features(X_train, X_test)
+        X_train, X_test, X_val, scaler = scale_features(X_train, X_test, X_val)
+    else:
+        # Still return X_val even if not scaling
+        pass
     
     return {
         'X_train': X_train,
         'X_test': X_test,
+        'X_val': X_val,
         'y_train': y_train,
         'y_test': y_test,
+        'y_val': y_val,
         'years_train': years_train,
         'years_test': years_test,
+        'years_val': years_val,
         'feature_names': feature_names,
         'scaler': scaler
     }
