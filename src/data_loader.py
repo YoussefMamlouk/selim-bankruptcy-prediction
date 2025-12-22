@@ -42,8 +42,10 @@ def preprocess_data(df, add_engineered_features=False):
     - Maps status_label: 'alive' → 0, 'failed' → 1
     - Extracts feature columns (X1-X18)
     - Optionally adds engineered features (ratios, interactions)
-    - Handles any missing values (though dataset is complete)
     - Returns features, target, and year column separately
+    
+    NOTE: Missing value imputation should be done AFTER splitting to avoid data leakage.
+    This function only does label mapping and feature extraction.
     
     Args:
         df (pd.DataFrame): Raw dataset
@@ -76,12 +78,12 @@ def preprocess_data(df, add_engineered_features=False):
     y = df_processed['target'].values
     years = df_processed['year'].values
     
-    # Check for missing values (dataset should be complete, but verify)
+    # REMOVED: Missing value imputation here (was causing data leakage)
+    # Missing values should be imputed AFTER splitting, using training data only
+    # Check for missing values and warn if found
     if np.isnan(X).any():
-        print("Warning: Missing values detected in features. Filling with median.")
-        X = pd.DataFrame(X, columns=feature_cols).fillna(
-            pd.DataFrame(X, columns=feature_cols).median()
-        ).values
+        print("Warning: Missing values detected in features.")
+        print("  Missing values will be imputed after train/test split using training data only.")
     
     print(f"Preprocessed data: {X.shape[0]} samples, {X.shape[1]} features")
     print(f"Class distribution - Alive (0): {np.sum(y == 0)}, Failed (1): {np.sum(y == 1)}")
@@ -127,6 +129,36 @@ def train_test_by_year(years, train_end_year=2011, test_start_year=2015, test_en
     print(f"  Test set: {len(test_indices)} samples (years {test_start_year}-{test_end_year})")
     
     return train_indices, test_indices, val_indices
+
+
+def impute_missing_values(X_train, X_test, X_val=None, strategy='median'):
+    """
+    Impute missing values using training data statistics only.
+    
+    This function fits an imputer on the training set and transforms
+    train, test, and validation sets. This prevents data leakage.
+    
+    Args:
+        X_train (np.array): Training features
+        X_test (np.array): Test features
+        X_val (np.array, optional): Validation features
+        strategy (str): Imputation strategy - 'median' or 'mean' (default: 'median')
+        
+    Returns:
+        tuple: (X_train_imputed, X_test_imputed, X_val_imputed, imputer) or
+               (X_train_imputed, X_test_imputed, imputer) if X_val is None
+    """
+    from sklearn.impute import SimpleImputer
+    
+    imputer = SimpleImputer(strategy=strategy)
+    X_train_imputed = imputer.fit_transform(X_train)
+    X_test_imputed = imputer.transform(X_test)
+    
+    if X_val is not None:
+        X_val_imputed = imputer.transform(X_val)
+        return X_train_imputed, X_test_imputed, X_val_imputed, imputer
+    else:
+        return X_train_imputed, X_test_imputed, imputer
 
 
 def scale_features(X_train, X_test, X_val=None, scaler=None):
@@ -189,10 +221,10 @@ def load_and_split_data(data_path=None, train_end_year=2011, test_start_year=201
     # Load data
     df = load_bankruptcy_data(data_path)
     
-    # Preprocess
+    # Preprocess (only label mapping and feature extraction - NO imputation)
     X, y, years, feature_names = preprocess_data(df)
     
-    # Temporal split
+    # Temporal split FIRST (before any imputation)
     train_idx, test_idx, val_idx = train_test_by_year(
         years, train_end_year, test_start_year, test_end_year
     )
@@ -208,13 +240,17 @@ def load_and_split_data(data_path=None, train_end_year=2011, test_start_year=201
     years_test = years[test_idx]
     years_val = years[val_idx]
     
-    # Optional scaling
+    # Impute missing values AFTER splitting (fit on train only)
+    if np.isnan(X_train).any() or np.isnan(X_test).any() or np.isnan(X_val).any():
+        print("Imputing missing values using training data statistics only...")
+        X_train, X_test, X_val, imputer = impute_missing_values(X_train, X_test, X_val)
+    else:
+        imputer = None
+    
+    # Optional scaling (already correctly implemented - fits on train only)
     scaler = None
     if scale:
         X_train, X_test, X_val, scaler = scale_features(X_train, X_test, X_val)
-    else:
-        # Still return X_val even if not scaling
-        pass
     
     return {
         'X_train': X_train,

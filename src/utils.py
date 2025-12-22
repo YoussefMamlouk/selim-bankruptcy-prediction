@@ -143,14 +143,15 @@ def compare_against_baseline(all_results, metric='f1', threshold_type='optimized
             'error': 'Baseline model not found in results'
         }
     
-    # Get baseline metric
+    # Get baseline metric (always use default since baseline doesn't optimize thresholds)
     baseline_results = all_results['Baseline']
-    if threshold_type == 'optimized' and 'metrics_at_optimal' in baseline_results:
-        baseline_metrics = baseline_results['metrics_at_optimal']
-        effective_threshold_type = 'optimized'
+    baseline_metrics = baseline_results['metrics']
+    
+    # For ML models, use optimized if requested (even if baseline doesn't have it)
+    # This is fair because we're comparing best ML performance vs baseline's fixed performance
+    if threshold_type == 'optimized':
+        effective_threshold_type = 'optimized'  # Use optimized for ML models
     else:
-        baseline_metrics = baseline_results['metrics']
-        # If we requested optimized but baseline doesn't have it, use default for all models
         effective_threshold_type = 'default'
     
     baseline_metric = baseline_metrics.get(metric, None)
@@ -176,8 +177,10 @@ def compare_against_baseline(all_results, metric='f1', threshold_type='optimized
         # Get model metric (use effective_threshold_type to ensure fair comparison)
         if effective_threshold_type == 'optimized' and 'metrics_at_optimal' in results:
             model_metrics = results['metrics_at_optimal']
+            default_metrics = results.get('metrics', {})
         else:
             model_metrics = results['metrics']
+            default_metrics = None
         
         model_metric = model_metrics.get(metric, None)
         
@@ -189,16 +192,32 @@ def compare_against_baseline(all_results, metric='f1', threshold_type='optimized
             }
             continue
         
+        # Check if optimized metric is worse than default (potential overfitting warning)
+        optimization_warning = None
+        if effective_threshold_type == 'optimized' and default_metrics:
+            default_metric = default_metrics.get(metric, None)
+            if (default_metric is not None and model_metric is not None and 
+                not (isinstance(default_metric, float) and pd.isna(default_metric)) and
+                not (isinstance(model_metric, float) and pd.isna(model_metric))):
+                if model_metric < default_metric:
+                    optimization_warning = f"Optimized {metric} ({model_metric:.4f}) < Default {metric} ({default_metric:.4f}) - possible overfitting to validation set"
+        
         beats_baseline = model_metric > baseline_metric
         improvement = model_metric - baseline_metric
-        improvement_pct = (improvement / baseline_metric * 100) if baseline_metric > 0 else 0
+        # Handle division by zero for percentage improvement
+        if baseline_metric > 0:
+            improvement_pct = (improvement / baseline_metric * 100)
+        else:
+            # When baseline is 0, any improvement is infinite percentage
+            improvement_pct = float('inf') if improvement > 0 else 0
         
         comparison[model_name] = {
             'metric_value': model_metric,
             'beats_baseline': beats_baseline,
             'improvement': improvement,
             'improvement_pct': improvement_pct,
-            'status': '✓ BEATS BASELINE' if beats_baseline else '✗ Below baseline'
+            'status': '✓ BEATS BASELINE' if beats_baseline else '✗ Below baseline',
+            'optimization_warning': optimization_warning
         }
         
         if beats_baseline:
@@ -241,13 +260,13 @@ def print_baseline_comparison(all_results, metric='f1', threshold_type='optimize
     comparison = comparison_result['comparison']
     
     print("\n" + "="*80)
-    print(f"BASELINE COMPARISON - {metric_name} (threshold: {effective_threshold_type})")
-    if effective_threshold_type != threshold_type:
-        print(f"  Note: Requested '{threshold_type}' but baseline doesn't have optimized metrics.")
-        print(f"        Using '{effective_threshold_type}' for fair comparison.")
+    print(f"BASELINE COMPARISON - {metric_name}")
+    if effective_threshold_type == 'optimized':
+        print(f"  ML Models: {effective_threshold_type} thresholds | Baseline: default threshold")
+    else:
+        print(f"  All models: {effective_threshold_type} thresholds")
     print("="*80)
-    print(f"\nBaseline {metric_name}: {baseline_metric:.4f}")
-    print(f"  (Baseline always predicts majority class)")
+    print(f"\nBaseline {metric_name}: {baseline_metric:.4f} (always predicts majority class)")
     print()
     
     if models_beat:
@@ -255,8 +274,14 @@ def print_baseline_comparison(all_results, metric='f1', threshold_type='optimize
         print("-" * 80)
         for model_name in models_beat:
             comp = comparison[model_name]
+            if comp['improvement_pct'] == float('inf'):
+                pct_str = "N/A (baseline=0)"
+            else:
+                pct_str = f"+{comp['improvement_pct']:.1f}%"
             print(f"  {model_name:25s} {metric_name}: {comp['metric_value']:.4f} "
-                  f"(+{comp['improvement']:.4f}, +{comp['improvement_pct']:.1f}%)")
+                  f"(+{comp['improvement']:.4f}, {pct_str})")
+            if comp.get('optimization_warning'):
+                print(f"    ⚠ Warning: {comp['optimization_warning']}")
         print()
     
     if models_below:
@@ -264,8 +289,14 @@ def print_baseline_comparison(all_results, metric='f1', threshold_type='optimize
         print("-" * 80)
         for model_name in models_below:
             comp = comparison[model_name]
+            if comp['improvement_pct'] == float('inf'):
+                pct_str = "N/A (baseline=0)"
+            elif comp['improvement_pct'] < 0:
+                pct_str = f"{comp['improvement_pct']:.1f}%"
+            else:
+                pct_str = f"{comp['improvement_pct']:.1f}%"
             print(f"  {model_name:25s} {metric_name}: {comp['metric_value']:.4f} "
-                  f"({comp['improvement']:.4f}, {comp['improvement_pct']:.1f}%)")
+                  f"({comp['improvement']:.4f}, {pct_str})")
         print()
     
     # Summary

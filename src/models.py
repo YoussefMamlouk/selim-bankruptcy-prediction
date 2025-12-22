@@ -122,8 +122,10 @@ def build_xgboost(random_state=42, **kwargs):
     # XGBoost configuration for reproducibility
     # Note: use_label_encoder is deprecated in XGBoost 1.5+ and removed in 2.0+
     # We include it for backward compatibility but it may show deprecation warnings
+    # Set both random_state and seed for maximum reproducibility across XGBoost versions
     model_params = {
         'random_state': random_state,
+        'seed': random_state,  # Some XGBoost versions also need 'seed' parameter
         'eval_metric': 'logloss',  # For binary classification
     }
     

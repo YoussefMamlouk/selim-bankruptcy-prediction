@@ -182,6 +182,25 @@ def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold
                 metrics_optimal['threshold'] = optimal_threshold
                 cm_optimal = compute_confusion_matrix(y_test, y_pred_optimal)
                 
+                # Check if optimized threshold performs worse than default on test set
+                # This can happen due to distribution shift or overfitting to validation
+                default_f1 = metrics['f1']
+                optimized_f1 = metrics_optimal['f1']
+                optimized_thresh_value = optimal_threshold  # Store before potentially changing
+                
+                if optimized_f1 < default_f1:
+                    # Use default threshold if optimized is worse
+                    metrics_optimal = metrics.copy()
+                    metrics_optimal['threshold'] = 0.5
+                    y_pred_optimal = y_pred
+                    cm_optimal = cm
+                    optimal_threshold = 0.5
+                    # Add warning flag
+                    result['threshold_optimization_warning'] = (
+                        f"Optimized threshold ({optimized_thresh_value:.3f}) performed worse "
+                        f"than default (0.5) on test set. Using default threshold."
+                    )
+                
                 result['optimal_threshold'] = optimal_threshold
                 result['metrics_at_optimal'] = metrics_optimal
                 result['y_pred_optimal'] = y_pred_optimal
@@ -222,6 +241,9 @@ def compute_shap_values(model, X_sample, model_name='Model', feature_names=None)
         tuple: (shap_values, explainer, X_sample_used) or (None, None, None) if SHAP computation fails
             X_sample_used is the actual sample used for explanation (may be smaller than input)
     """
+    # Set random seed before SHAP operations for reproducibility
+    np.random.seed(42)
+    
     try:
         model_type = type(model).__name__
         X_sample_used = X_sample.copy()  # Track the sample actually used

@@ -192,6 +192,11 @@ def main(use_smote=False, optimize_thresholds=True):
         if optimize_thresholds and 'metrics_at_optimal' in results:
             opt_metrics = results['metrics_at_optimal']
             opt_thresh = results['optimal_threshold']
+            
+            # Check for threshold optimization warning
+            if 'threshold_optimization_warning' in results:
+                print(f"  ⚠ {results['threshold_optimization_warning']}")
+            
             print(f"  Metrics (optimized threshold={opt_thresh:.3f}):")
             print(f"    Accuracy: {opt_metrics['accuracy']:.4f}")
             print(f"    Precision: {opt_metrics['precision']:.4f}")
@@ -300,6 +305,9 @@ def main(use_smote=False, optimize_thresholds=True):
     
     # Compare all models against baseline (focus on F1 score with optimized threshold)
     print_baseline_comparison(all_results, metric='f1', threshold_type='optimized')
+    
+    # Also compare using PR-AUC (better for imbalanced datasets, baseline has meaningful non-zero value)
+    print_baseline_comparison(all_results, metric='pr_auc', threshold_type='optimized')
     
     print("="*80)
     print("PIPELINE COMPLETED SUCCESSFULLY!")
