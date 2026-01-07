@@ -13,10 +13,14 @@ This script orchestrates the complete ML pipeline:
 7. Save results to results/ directory
 """
 
+import argparse
+import json
 import numpy as np
-from pathlib import Path
 import warnings
-warnings.filterwarnings('ignore')
+# Filter only specific non-critical warnings
+# Allow important warnings (SHAP, convergence, deprecations) to show
+warnings.filterwarnings('ignore', category=UserWarning, module='matplotlib', message='.*findfont.*')
+warnings.filterwarnings('ignore', category=UserWarning, module='matplotlib', message='.*Glyph.*')
 
 # Import project modules
 from src.data_loader import load_and_split_data
@@ -100,6 +104,13 @@ def main(use_smote=False, optimize_thresholds=True):
     # Calculate XGBoost scale_pos_weight for class balancing
     xgb_scale_pos_weight = calculate_xgb_scale_pos_weight(y_train)
     
+    # Scale features once for models that need it (SVM and Logistic Regression)
+    # This is done outside the model loop to avoid recomputing scaling multiple times
+    from src.data_loader import scale_features
+    print("Scaling features for models that require it (Logistic Regression, SVM)...")
+    X_train_scaled, X_test_scaled, X_val_scaled, scaler = scale_features(X_train, X_test, X_val)
+    print()
+    
     # Get all models (includes Baseline and SVM by default)
     models = get_all_models(random_state=42, xgb_scale_pos_weight=xgb_scale_pos_weight, include_baseline=True)
     
@@ -116,24 +127,22 @@ def main(use_smote=False, optimize_thresholds=True):
     # Dictionary to store all results
     all_results = {}
     
-    # Scale features for models that need it (SVM and Logistic Regression)
-    from src.data_loader import scale_features
-    
     for model_name, model in models.items():
         print(f"\nTraining {model_name}...")
         
-        # Baseline doesn't need scaling or special handling
+        # Select appropriate data (scaled or unscaled) based on model requirements
         if model_name == 'Baseline':
+            # Baseline doesn't need scaling or special handling
             X_train_model = X_train
             X_test_model = X_test
             X_val_model = X_val
-        # Scale features for SVM and Logistic Regression
         elif model_name in ['SVM', 'Logistic Regression']:
-            X_train_scaled, X_test_scaled, X_val_scaled, _ = scale_features(X_train, X_test, X_val)
+            # Use pre-scaled features (computed once outside the loop)
             X_train_model = X_train_scaled
             X_test_model = X_test_scaled
             X_val_model = X_val_scaled
         else:
+            # Tree-based models (Random Forest, XGBoost) don't need scaling
             X_train_model = X_train
             X_test_model = X_test
             X_val_model = X_val
@@ -206,6 +215,23 @@ def main(use_smote=False, optimize_thresholds=True):
     print()
     
     # ========================================================================
+    # STEP 3.5: Save thresholds to disk for reproducibility
+    # ========================================================================
+    print("Saving thresholds to disk...")
+    thresholds_dict = {}
+    for model_name, results in all_results.items():
+        # Get optimal threshold if available, otherwise use default 0.5
+        optimal_threshold = results.get('optimal_threshold', 0.5)
+        thresholds_dict[model_name] = optimal_threshold
+    
+    # Save thresholds to JSON file
+    thresholds_path = metrics_dir / "thresholds.json"
+    with open(thresholds_path, 'w') as f:
+        json.dump(thresholds_dict, f, indent=2)
+    print(f"  ✓ Saved thresholds to {thresholds_path}")
+    print()
+    
+    # ========================================================================
     # STEP 4: Compute SHAP values for interpretability
     # ========================================================================
     print("STEP 4: Computing SHAP values for model interpretability...")
@@ -213,9 +239,11 @@ def main(use_smote=False, optimize_thresholds=True):
     
     # Use a smaller sample of test data for SHAP (for efficiency)
     # Reduced from 100 to 50 to speed up computation
-    sample_size = min(50, X_test.shape[0])
+    # Get the number of test samples (same for all models, regardless of scaling)
+    n_test = all_results[next(iter(all_results))]["X_test"].shape[0]
+    sample_size = min(50, n_test)
     np.random.seed(42)
-    sample_indices = np.random.choice(X_test.shape[0], sample_size, replace=False)
+    sample_indices = np.random.choice(n_test, sample_size, replace=False)
     
     for model_name, results in all_results.items():
         # Skip SHAP for baseline (not meaningful)
@@ -263,9 +291,13 @@ def main(use_smote=False, optimize_thresholds=True):
     print("  Generating Precision-Recall curves...")
     plot_pr_curves(all_results, save_path=figures_dir / "pr_curves.png")
     
-    # Confusion matrices
-    print("  Generating confusion matrices...")
-    plot_confusion_matrices(all_results, save_path=figures_dir / "confusion_matrices.png")
+    # Confusion matrices - default threshold
+    print("  Generating confusion matrices (default threshold)...")
+    plot_confusion_matrices(all_results, save_path=figures_dir / "confusion_matrices_default.png", threshold_type="default")
+    
+    # Confusion matrices - optimized threshold
+    print("  Generating confusion matrices (optimized threshold)...")
+    plot_confusion_matrices(all_results, save_path=figures_dir / "confusion_matrices_optimized.png", threshold_type="optimized")
     
     # Feature importance plots (for tree-based models)
     print("  Generating feature importance plots...")
@@ -319,11 +351,23 @@ def main(use_smote=False, optimize_thresholds=True):
 
 
 if __name__ == "__main__":
-    # Configuration: Set these to True/False based on your needs
-    USE_SMOTE = True  # Set to True to use SMOTE for class balancing
-    OPTIMIZE_THRESHOLDS = True  # Set to True to find optimal thresholds
+    parser = argparse.ArgumentParser(
+        description="Bankruptcy prediction ML pipeline with temporal validation"
+    )
+    parser.add_argument(
+        "--no-smote",
+        action="store_true",
+        help="Disable SMOTE for class balancing (default: SMOTE is enabled)"
+    )
+    parser.add_argument(
+        "--no-threshold-opt",
+        action="store_true",
+        help="Disable threshold optimization (default: threshold optimization is enabled)"
+    )
+    
+    args = parser.parse_args()
     
     main(
-        use_smote=USE_SMOTE,
-        optimize_thresholds=OPTIMIZE_THRESHOLDS
+        use_smote=not args.no_smote,
+        optimize_thresholds=not args.no_threshold_opt
     )

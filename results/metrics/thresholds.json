@@ -1,0 +1,7 @@
+{
+  "Baseline": 0.5,
+  "Logistic Regression": 0.54,
+  "Random Forest": 0.5,
+  "XGBoost": 0.74,
+  "SVM": 0.6
+}

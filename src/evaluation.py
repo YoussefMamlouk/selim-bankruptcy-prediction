@@ -17,7 +17,10 @@ import seaborn as sns
 import shap
 from pathlib import Path
 import warnings
-warnings.filterwarnings('ignore')
+# Filter only specific non-critical warnings
+# Allow important warnings (SHAP, convergence, deprecations) to show
+warnings.filterwarnings('ignore', category=UserWarning, module='matplotlib', message='.*findfont.*')
+warnings.filterwarnings('ignore', category=UserWarning, module='matplotlib', message='.*Glyph.*')
 
 
 def compute_metrics(y_true, y_pred, y_pred_proba=None):
@@ -134,11 +137,13 @@ def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold
     Returns:
         dict: Dictionary containing:
             - 'metrics': Dictionary of computed metrics
-            - 'y_pred': Predicted labels
-            - 'y_pred_proba': Predicted probabilities
-            - 'confusion_matrix': Confusion matrix
+            - 'y_pred': Predicted labels at default threshold (0.5)
+            - 'y_pred_proba': Predicted probabilities for positive class
+            - 'confusion_matrix': Confusion matrix at default threshold
             - 'optimal_threshold': Optimal threshold (if optimize_threshold=True)
             - 'metrics_at_optimal': Metrics at optimal threshold (if optimize_threshold=True)
+            - 'y_pred_optimal': Predicted labels at optimal threshold (if optimize_threshold=True)
+            - 'confusion_matrix_optimal': Confusion matrix at optimal threshold (if optimize_threshold=True)
     """
     # Predictions
     y_pred = model.predict(X_test)
@@ -157,9 +162,9 @@ def evaluate_model(model, X_test, y_test, model_name='Model', optimize_threshold
     
     result = {
         'metrics': metrics,
-        'y_pred': y_pred,
-        'y_pred_proba': y_pred_proba,
-        'confusion_matrix': cm
+        'y_pred': y_pred,  # Default threshold predictions (0.5)
+        'y_pred_proba': y_pred_proba,  # Probability predictions for transparency
+        'confusion_matrix': cm  # Confusion matrix at default threshold
     }
     
     # Find optimal threshold if requested
@@ -542,13 +547,14 @@ def plot_shap_summary(shap_values, X_sample, feature_names, model_name='Model', 
         traceback.print_exc()
 
 
-def plot_confusion_matrices(results_dict, save_path=None):
+def plot_confusion_matrices(results_dict, save_path=None, threshold_type="default"):
     """
     Plot confusion matrices for all models.
     
     Args:
         results_dict (dict): Dictionary mapping model names to evaluation results
         save_path (str, optional): Path to save the figure
+        threshold_type (str): "default" or "optimized" - which threshold to use (default: "default")
     """
     n_models = len(results_dict)
     
@@ -565,12 +571,19 @@ def plot_confusion_matrices(results_dict, save_path=None):
     axes = axes.flatten()
     
     for idx, (model_name, results) in enumerate(results_dict.items()):
-        cm = results['confusion_matrix']
+        # Select confusion matrix based on threshold_type
+        if threshold_type == "optimized" and 'confusion_matrix_optimal' in results:
+            cm = results['confusion_matrix_optimal']
+            threshold = results.get('optimal_threshold', 0.5)
+            threshold_label = f" (threshold={threshold:.3f})"
+        else:
+            cm = results['confusion_matrix']
+            threshold_label = " (threshold=0.5)"
         
         sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axes[idx],
                    xticklabels=['Alive', 'Bankruptcy'],
                    yticklabels=['Alive', 'Bankruptcy'])
-        axes[idx].set_title(f'{model_name}', fontsize=12, fontweight='bold')
+        axes[idx].set_title(f'{model_name}{threshold_label}', fontsize=12, fontweight='bold')
         axes[idx].set_ylabel('True Label', fontsize=10)
         axes[idx].set_xlabel('Predicted Label', fontsize=10)
     
@@ -578,7 +591,9 @@ def plot_confusion_matrices(results_dict, save_path=None):
     for idx in range(n_models, len(axes)):
         axes[idx].axis('off')
     
-    plt.suptitle('Confusion Matrices - All Models', fontsize=14, fontweight='bold', y=0.995)
+    # Update title based on threshold type
+    title_suffix = " - Optimized Threshold" if threshold_type == "optimized" else " - Default Threshold (0.5)"
+    plt.suptitle(f'Confusion Matrices - All Models{title_suffix}', fontsize=14, fontweight='bold', y=0.995)
     plt.tight_layout()
     
     if save_path:
